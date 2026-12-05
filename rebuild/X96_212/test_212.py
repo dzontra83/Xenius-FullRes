@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Host execution of X96_212 bal212 (Ray-style hard ISO 800 on main / tele), freeze212 and crg212 (final-RGB night pass,
+native mocked). Reuses test_200.py's Dalvik interpreter. Usage: python3 test_212.py [classes5_212.dex]"""
+import sys
+from pathlib import Path
+here = Path(__file__).resolve().parent
+src = (here / 'test_200.py').read_text().split('# ---------------- X96_199')[0]
+src = src.replace("        elif op == 'int-to-long': R[r[0]] = R[r[1]]\n",
+                  "        elif op in ('int-to-long', 'long-to-int'): R[r[0]] = R[r[1]]\n"
+                  "        elif op == 'div-long/2addr': R[r[0]] = int(R[r[0]] / R[r[1]])\n"
+                  "        elif op == 'or-int/2addr': R[r[0]] = R[r[0]] | R[r[1]]\n"
+                  "        elif op in ('add-int/lit16', 'add-int/lit8'): R[r[0]] = R[r[1]] + int(a.split(', ')[2])\n"
+                  "        elif op in ('mul-int/lit16', 'mul-int/lit8'): R[r[0]] = R[r[1]] * int(a.split(', ')[2])\n"
+                  "        elif op in ('div-int/lit16', 'div-int/lit8'): R[r[0]] = int(R[r[1]] / int(a.split(', ')[2]))\n"
+                  "        elif op in ('or-int/lit16', 'or-int/lit8'): R[r[0]] = R[r[1]] | int(a.split(', ')[2])\n")
+src = src.replace("    if 'Long;->valueOf' in sig: return Long(v[0])\n",
+                  "    if 'Long;->valueOf' in sig: return Long(v[0])\n"
+                  "    if 'Integer;->intValue' in sig: return int(v[0])\n"
+                  "    if 'Integer;->valueOf' in sig: return Integer(v[0])\n"
+                  "    if 'System;->nanoTime' in sig: w.now += 7_000_000; return w.now\n"
+                  "    if 'LX96Cfa187;->c(' in sig: w.native.append(tuple(v)); return 123\n"
+                  "    if 'Object;->equals' in sig: return int(v[0] == v[1])\n"
+                  "    if 'StringBuilder;->append' in sig: v[0].append(str(v[1])); return v[0]\n"
+                  "    if 'StringBuilder;-><init>' in sig: return None\n"
+                  "    if 'StringBuilder;->toString' in sig: return ''.join(v[0])\n"
+                  "    if 'Map;->put' in sig or 'Properties;->put' in sig: v[0][v[1]] = v[2]; return None\n"
+                  "    if 'Map;->get' in sig or 'Properties;->get' in sig: return v[0].get(v[1])\n")
+assert 'div-long/2addr' in src and 'nanoTime' in src
+g = {'__file__': str(here / 'test_200.py'), '__name__': 't212', 'Prw': type('Prw', (), {})}
+sys.argv = [sys.argv[0], sys.argv[1] if len(sys.argv) > 1 else str(here / 'classes5_212.dex')]
+exec(compile(src, 'test_200_core', 'exec'), g)
+run, World, Integer = g['run'], g['World'], g['Integer']
+n = 0
+def check(desc, c):
+    global n; assert c, desc; n += 1; print('PASS', desc)
+def both(et, iso, cam='3', mode=0, markers=()):
+    w = World({'X96ID': cam}, markers=set(markers)); i = run(w, 'balISO212', [et, None, iso, mode]); e = run(w, 'balET212', [et, None, iso, mode]); return e, i, w.logs
+e, i, logs = both(50_000_000, 3115)
+check('main ZSL 50 ms ISO 3115 -> 100 ms cap, ISO 800 (51%)', (e, i) == (100_000_000, 800) and logs[0].startswith('X96_212 RAY_ISO main ZSL ET=50000000 ISO=3115 -> ET=100000000 ISO=800 exposure kept=51%'))
+e, i, _ = both(50_000_000, 1200); check('main ZSL ISO 1200 -> 75 ms ISO 800 (same exposure)', (e, i) == (75_000_000, 800))
+e, i, logs = both(50_000_000, 800); check('main ISO 800 unchanged, no log', (e, i, logs) == (50_000_000, 800, []))
+e, i, logs = both(30_000_000, 600, cam='5'); check('tele ISO 600 unchanged', (e, i, logs) == (30_000_000, 600, []))
+e, i, logs = both(50_000_000, 3200, cam='5'); check('tele ZSL 50 ms ISO 3200 -> 66.7 ms cap, ISO 800 (33%)', (e, i) == (66_666_667, 800) and 'RAY_ISO tele ZSL' in logs[0] and logs[0].endswith('kept=33%'))
+e, i, _ = both(40_000_000, 1000, cam='5'); check('tele ZSL 40 ms ISO 1000 -> 50 ms ISO 800', (e, i) == (50_000_000, 800))
+e, i, logs = both(120_000_000, 2498, cam='3', mode=1); check('main HDR+E 120 ms ISO 2498 -> 200 ms cap ISO 800', (e, i) == (200_000_000, 800) and 'main HDR+E' in logs[0])
+e, i, _ = both(60_000_000, 1600, cam='5', mode=1); check('tele HDR+E 60 ms ISO 1600 -> 120 ms ISO 800', (e, i) == (120_000_000, 800))
+e, i, _ = both(250_000_000, 1600, cam='3', mode=1); check('ET already above the cap is never shortened', (e, i) == (250_000_000, 800))
+e, i, logs = both(50_000_000, 3200, cam='4'); check('UW -> bal209 (1600 ceiling, 100 ms)', (e, i) == (100_000_000, 1600) and 'X96_209' in logs[0])
+e, i, logs = both(50_000_000, 3200, markers={'x96_ray212_off.txt'}); check('ray off -> bal209 (main 1600)', (e, i) == (100_000_000, 1600) and 'X96_209' in logs[0])
+e, i, logs = both(50_000_000, 3200, markers={'x96_ray212_off.txt', 'x96_iso_cap209_off.txt'}); check('ray off + 209 off -> unchanged', (e, i, logs) == (50_000_000, 3200, []))
+# freeze212
+w = World({'X96VISO': Integer(3115)}); run(w, 'freeze212', []); check('freeze212 copies X96VISO', w.props.get('X96SVISO212') == 3115)
+w = World({}); run(w, 'freeze212', []); check('freeze212 without X96VISO: nothing', 'X96SVISO212' not in w.props)
+# crg212 (native c mocked): args (J data, w, h, xs, ys, cs, ch)
+def crg(props, markers=(), ch=3, on=True):
+    w = World(props, markers=set(markers)); w.on50 = on; w.native = []
+    s = run(w, 'crg212', [0x7000_0000, None, 8192, 6144, 3, 24576, 1, ch]); return s, w.native, w.logs
+s, nat, logs = crg({'X96ID': '3', 'X96SVISO212': Integer(3115), 'X96VISO': Integer(100)})
+check('frozen ISO 3115 -> s 246, chroma NR + pink fix', s == 246 and nat == [(0x7000_0000, None, 8192, 6144, 3, 24576, 1, 246, 3)] and logs[0].startswith('X96_212 NIGHT_RGB s=246 flags=3 viewfinderISO=3115 changed=123 ms=7'))
+s, nat, _ = crg({'X96ID': '5', 'X96VISO': Integer(6400)}); check('live X96VISO fallback, s clamped 256', s == 256 and nat[0][7:] == (256, 3))
+s, nat, _ = crg({'X96ID': '3', 'X96SVISO212': Integer(400)}); check('bright (ISO 400): s 0, pink fix only', s == 0 and nat[0][7:] == (0, 2))
+s, nat, logs = crg({'X96ID': '3', 'X96SVISO212': Integer(400)}, markers={'x96_hlpink212_off.txt'}); check('bright + pink off: no native call', (s, nat, logs) == (0, [], []))
+s, nat, _ = crg({'X96ID': '3', 'X96SVISO212': Integer(3200)}, markers={'x96_cnr212_off.txt'}); check('cnr off: pink fix only, s kept for the shadow-curve skip', s == 256 and nat[0][7:] == (256, 2))
+s, nat, _ = crg({'X96ID': '3', 'X96SVISO212': Integer(3200)}, markers={'x96_ray212_off.txt'}); check('ray off: s 0, pink fix only', s == 0 and nat[0][7:] == (0, 2))
+s, nat, logs = crg({'X96ID': '1', 'X96SVISO212': Integer(3200)}); check('front camera: nothing', (s, nat, logs) == (0, [], []))
+s, nat, logs = crg({'X96ID': '3', 'X96SVISO212': Integer(3200)}, ch=1); check('1 channel: nothing', (s, nat, logs) == (0, [], []))
+s, nat, logs = crg({'X96ID': '3', 'X96SVISO212': Integer(3200)}, on=False); check('X96 off: nothing', (s, nat, logs) == (0, [], []))
+print(n, 'X96_212 checks PASS')
